@@ -1,6 +1,8 @@
 // Lantern Labyrinth — bootstrap and game loop.
-// Carry a lantern through five fog-bound mazes: gather the Sun Keys, unlock the Bell Gate,
-// outrun wardens that hunt along shortest paths, and chart the map before the clock dies.
+// Carry a lantern through five fog-bound mazes: gather the Sun Keys, unlock the
+// Bell Gate, outrun wardens that hunt along shortest paths (their red pursuit
+// line is drawn on the board), leave a breadcrumb trail, and chart the filling
+// map before the clock dies.
 
 import { generateLevel, LEVEL_PLAN, CELL, floorCells } from './mazeGeneration.js';
 import { findPath } from './pathfinding.js';
@@ -10,16 +12,20 @@ import { makeSeededRandom } from './seededRandom.js';
 import { makeAudioSynth } from './audioSynth.js';
 import { VIEW, drawHudBar, drawMazeBoard, drawSidePanel, drawTouchPad, drawTitleScreen, drawEndScreen, drawPausedOverlay } from './renderMaze.js';
 
+export function difficultySettings() {
+  return [
+    { name: 'EASY', wardenSense: 6, wardenSpeed: 0.82, oilDrain: 0.55, timeBonus: 45 },
+    { name: 'NORMAL', wardenSense: 8, wardenSpeed: 1.0, oilDrain: 0.8, timeBonus: 0 },
+    { name: 'HARD', wardenSense: 10, wardenSpeed: 1.16, oilDrain: 1.05, timeBonus: -25 },
+  ];
+}
+
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const statusLine = document.getElementById('status');
 const audio = makeAudioSynth();
 const params = new URLSearchParams(location.search);
-const DIFFICULTY = [
-  { name: 'EASY', wardenSense: 6, wardenSpeed: 0.82, oilDrain: 0.55, timeBonus: 45 },
-  { name: 'NORMAL', wardenSense: 8, wardenSpeed: 1.0, oilDrain: 0.8, timeBonus: 0 },
-  { name: 'HARD', wardenSense: 10, wardenSpeed: 1.16, oilDrain: 1.05, timeBonus: -25 },
-];
+const DIFFICULTY = difficultySettings();
 
 const state = {
   screen: 'title',
@@ -30,6 +36,7 @@ const state = {
   explored: null,
   player: { px: 1, py: 1, dirX: 1, dirY: 0, invuln: 0 },
   playerCell: { x: 1, y: 1 },
+  trail: [],
   wardens: [],
   keysHeld: 0,
   score: 0,
@@ -80,6 +87,7 @@ function startLevel(levelIndex, keepScore) {
   state.player.py = state.level.start.y;
   state.player.dirX = 1; state.player.dirY = 0; state.player.invuln = 1.2;
   state.playerCell = { ...state.level.start };
+  state.trail = [{ ...state.level.start }];
   state.keysHeld = 0;
   state.timeLeft = state.level.plan.seconds + DIFFICULTY[state.difficulty].timeBonus;
   state.elapsed = 0;
@@ -155,6 +163,8 @@ function updatePlayer(dt) {
   if (state.playerCell.x !== beforeCell.x || state.playerCell.y !== beforeCell.y) {
     state.steps++; state.totalSteps++;
     state.stepTick++;
+    state.trail.push({ ...state.playerCell });
+    if (state.trail.length > 500) state.trail.splice(0, state.trail.length - 500);
     if (state.stepTick % 2 === 0) audio.step();
   }
   if (state.player.invuln > 0) state.player.invuln -= dt;
@@ -229,6 +239,7 @@ function loseLife(reason) {
   state.player.px = state.level.start.x;
   state.player.py = state.level.start.y;
   state.playerCell = { ...state.level.start };
+  state.trail = [{ ...state.level.start }];
   state.player.invuln = 2.5;
   state.combo = 1; state.comboTimer = 0;
   state.oil = Math.max(state.oil, 45);
@@ -273,7 +284,7 @@ function updateGame(dt) {
   };
   for (const w of state.wardens) updateWarden(w, world, dt, random);
   const hunting = state.wardens.some((w) => w.alert === ALERT.HUNT);
-  if (hunting && !state.huntWasActive) { audio.hunt(); announce('👹 WARDEN HUNTING — break line of pursuit!'); }
+  if (hunting && !state.huntWasActive) { audio.hunt(); announce('👹 WARDEN HUNTING — break the red pursuit line!'); }
   state.huntWasActive = hunting;
   checkWardenCatch();
   if (state.screen !== 'playing') return;
@@ -406,10 +417,14 @@ function gameLoop(timestamp) {
 }
 
 // ---- Deterministic screenshot presets: real gameplay states, staged for the contact sheet ----
+// Each preset walks the solution path for real, so the breadcrumb trail, charted
+// map and warden pursuit lines in the screenshots are the game's own systems.
 function stageShotPreset(name) {
   if (name === 'title') {
     startLevel(1, false);
-    exploreMostOfMap(0.45);
+    walkSolutionTrail(0.5);
+    chartContiguousMap(0.55);
+    placeWardensNearPlayer();
     state.screen = 'title';
     return;
   }
@@ -417,12 +432,13 @@ function stageShotPreset(name) {
     startLevel(1, false);
     state.screen = 'playing';
     state.score = 2450; state.lives = 3; state.elapsed = 74; state.totalElapsed = 74;
-    state.timeLeft = 106; state.steps = 132; state.totalSteps = 132;
-    state.shardsGot = 6; state.totalShards = 6; state.oil = 78; state.combo = 4; state.comboTimer = 4;
+    state.timeLeft = 106; state.shardsGot = 6; state.totalShards = 6;
+    state.oil = 82; state.combo = 4; state.comboTimer = 4;
     state.level.keys[0].taken = true; state.keysHeld = 1;
+    refreshBlockedCells();
     for (let i = 0; i < 5; i++) state.level.shards[i].taken = true;
-    movePlayerToSolutionMidpoint(0.45);
-    exploreMostOfMap(0.58);
+    walkSolutionTrail(0.52);
+    chartContiguousMap(0.42);
     placeWardensNearPlayer();
     announce('👹 WARDEN HUNTING — 2 keys to go!');
     return;
@@ -431,42 +447,59 @@ function stageShotPreset(name) {
     startLevel(2, false);
     state.screen = 'playing';
     state.score = 3900; state.elapsed = 121; state.totalElapsed = 121;
-    state.timeLeft = 89; state.steps = 210; state.totalSteps = 210;
-    state.shardsGot = 9; state.totalShards = 9; state.oil = 34; state.combo = 6; state.comboTimer = 3;
+    state.timeLeft = 47; state.shardsGot = 9; state.totalShards = 9;
+    state.oil = 24; state.combo = 6; state.comboTimer = 3;
     state.level.keys[0].taken = true; state.level.keys[1].taken = true; state.keysHeld = 2;
-    movePlayerToSolutionMidpoint(0.62);
-    exploreMostOfMap(0.38);
+    refreshBlockedCells();
+    walkSolutionTrail(0.66);
+    chartContiguousMap(0.32);
     placeWardensNearPlayer();
-    state.wardens.forEach((w) => { w.alert = ALERT.HUNT; });
-    announce('✦ LANTERN FLARE — wardens stunned!');
-    state.wardens[0].stunTimer = 3; state.wardens[0].alert = ALERT.STUNNED;
+    state.wardens[0].stunTimer = 3;
+    state.wardens[0].alert = ALERT.STUNNED;
+    announce('✦ LANTERN FLARE — warden stunned, oil low!');
     return;
   }
   if (name === 'victory') {
     startLevel(4, false);
     state.screen = 'victory';
     state.score = 18450; state.totalElapsed = 612; state.elapsed = 188;
-    state.totalSteps = 1184; state.steps = 342;
     state.totalShards = 47; state.shardsGot = 14;
     state.keysHeld = state.level.keys.length;
-    exploreMostOfMap(0.72);
+    refreshBlockedCells();
+    walkSolutionTrail(0.9);
+    chartContiguousMap(0.6);
+    state.totalSteps = 1184; state.steps = 342;
     state.bestTime = 612;
   }
 }
 
-function movePlayerToSolutionMidpoint(fraction) {
+// Walk the first fraction of the true solution path: sets player position,
+// step count and the breadcrumb trail exactly as playing there would.
+function walkSolutionTrail(fraction) {
   const path = findPath(state.level.grid, state.level.start, state.level.exit, null);
   const centre = { x: state.level.cols / 2, y: state.level.rows / 2 };
-  const cell = path.slice().sort((a, b) =>
-    Math.hypot(a.x - centre.x, a.y - centre.y) - Math.hypot(b.x - centre.x, b.y - centre.y))[0];
-  void fraction;
+  let bestIndex = Math.floor(path.length * fraction);
+  let bestScore = Infinity;
+  path.forEach((cell, i) => {
+    const score = Math.hypot(cell.x - centre.x, cell.y - centre.y) + Math.abs(i / path.length - fraction) * 18;
+    if (score < bestScore) { bestScore = score; bestIndex = i; }
+  });
+  state.trail = path.slice(0, bestIndex + 1).map((c) => ({ ...c }));
+  const cell = path[bestIndex];
   state.player.px = cell.x; state.player.py = cell.y;
   state.playerCell = { ...cell };
   state.player.dirX = 1; state.player.dirY = 0;
   state.player.invuln = 0;
+  state.steps = bestIndex + 96;
+  state.totalSteps = state.steps;
+  for (const step of state.trail) {
+    revealAroundLantern(state.explored, state.level.grid, step, 1.6);
+  }
 }
 
-function exploreMostOfMap(fraction) {
+// Chart a contiguous region around the walked trail, leaving real black fog
+// in the far corners so fog and filling map are both visible at once.
+function chartContiguousMap(fraction) {
   const floors = floorCells(state.level.grid);
   const sorted = floors.slice().sort((a, b) =>
     (Math.abs(a.x - state.playerCell.x) + Math.abs(a.y - state.playerCell.y)) -
@@ -475,13 +508,6 @@ function exploreMostOfMap(fraction) {
   for (let i = 0; i < count; i++) {
     revealAroundLantern(state.explored, state.level.grid, sorted[i], 0.6);
   }
-  // Spread the charted area so the cover shows the whole labyrinth, gate included.
-  for (const cell of floors) {
-    if (((cell.x * 31 + cell.y * 17) % 100) / 100 < fraction) {
-      revealAroundLantern(state.explored, state.level.grid, cell, 0.6);
-    }
-  }
-  // Walls beside charted floors are charted too, so corridors read as a maze, not holes.
   for (let y = 0; y < state.level.rows; y++) {
     for (let x = 0; x < state.level.cols; x++) {
       if (state.level.grid[y][x] !== CELL.WALL) continue;
@@ -498,12 +524,16 @@ function exploreMostOfMap(fraction) {
 
 function placeWardensNearPlayer() {
   const floors = floorCells(state.level.grid)
-    .filter((c) => { const d = Math.hypot(c.x - state.playerCell.x, c.y - state.playerCell.y); return d >= 3 && d <= 6; })
+    .filter((c) => { const d = Math.hypot(c.x - state.playerCell.x, c.y - state.playerCell.y); return d >= 3 && d <= 7; })
     .sort((a, b) => Math.hypot(a.x - state.playerCell.x, a.y - state.playerCell.y) - Math.hypot(b.x - state.playerCell.x, b.y - state.playerCell.y));
   state.wardens.forEach((w, i) => {
-    const cell = floors[Math.min(floors.length - 1, i * 7)] || state.playerCell;
+    const cell = floors[Math.min(floors.length - 1, i * 9)] || state.playerCell;
     w.px = cell.x; w.py = cell.y; w.cell = { ...cell };
     w.alert = ALERT.HUNT;
+    w.path = findPath(state.level.grid, w.cell, state.playerCell, state.blockedCells) || [];
+    w.pathStep = 1;
+    w.huntDistance = w.path.length ? w.path.length - 1 : Infinity;
+    revealAroundLantern(state.explored, state.level.grid, w.cell, 1.2);
   });
 }
 
@@ -511,15 +541,15 @@ function runSelfTest() {
   const results = [];
   const check = (name, ok) => results.push({ name, ok: Boolean(ok) });
   for (let level = 0; level < LEVEL_PLAN.length; level++) {
+    let allSolvable = true;
     for (let seed = 1; seed <= 40; seed++) {
       const generated = generateLevel(level, seed * 17);
-      const path = findPath(generated.grid, generated.start, generated.exit, null);
-      if (!path) { check('level ' + level + ' seed ' + seed + ' solvable', false); break; }
+      if (!findPath(generated.grid, generated.start, generated.exit, null)) allSolvable = false;
       for (const key of generated.keys) {
-        if (!findPath(generated.grid, generated.start, key, null)) check('key reachable', false);
+        if (!findPath(generated.grid, generated.start, key, null)) allSolvable = false;
       }
     }
-    check('level ' + (level + 1) + ' mazes solvable x40 seeds', true);
+    check('level ' + (level + 1) + ' mazes solvable x40 seeds', allSolvable);
   }
   startLevel(0, false);
   state.screen = 'playing';
@@ -531,10 +561,20 @@ function runSelfTest() {
   state.keysHeld = state.level.keys.length;
   refreshBlockedCells();
   check('gate opens with all keys', !isWallAt(state.level.exit.x, state.level.exit.y));
+  walkSolutionTrail(0.5);
+  check('breadcrumb trail recorded', state.trail.length > 5);
+  placeWardensNearPlayer();
+  check('hunt path + distance exposed', state.wardens.every((w) => w.path.length > 1 && Number.isFinite(w.huntDistance)));
   state.playerCell = { ...state.level.exit };
   completeLevel();
   check('level-complete screen reachable', state.screen === 'levelComplete');
+  startLevel(LEVEL_PLAN.length - 1, true);
+  state.keysHeld = state.level.keys.length;
+  completeLevel();
+  check('victory screen reachable', state.screen === 'victory');
   window.__selftest = results;
+  document.title = 'SELFTEST ' + results.filter((r) => r.ok).length + '/' + results.length +
+    ' ' + results.filter((r) => !r.ok).map((r) => r.name).join(';');
   console.log('SELFTEST ' + JSON.stringify(results));
   return results;
 }

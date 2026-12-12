@@ -1,10 +1,9 @@
-// Warden enemies: stone sentinels with three named alert states. PATROL walks waypoints,
-// HUNT follows a breadth-first shortest path to the player, STUNNED freezes after a trap
-// or a lantern flare. The HUD shows the loudest alert state so danger is always readable.
+// Warden enemies: stone sentinels with three named alert states. PATROL walks
+// waypoints, HUNT follows a breadth-first shortest path to the player (the path
+// and its length stay on the warden so the board draws the red pursuit line and
+// the panel shows a danger meter), STUNNED freezes after a trap or lantern flare.
 
 import { findPath } from './pathfinding.js';
-
-export const ALERT = { PATROL: 'PATROL', HUNT: 'HUNT', STUNNED: 'STUNNED' };
 
 export function spawnWardens(spawns, random) {
   return spawns.map((cell, i) => ({
@@ -13,6 +12,7 @@ export function spawnWardens(spawns, random) {
     px: cell.x, py: cell.y,
     path: [], pathStep: 0,
     alert: ALERT.PATROL,
+    huntDistance: Infinity,
     stunTimer: 0,
     repathTimer: random() * 0.4,
     waypoint: null,
@@ -26,10 +26,9 @@ export function updateWarden(warden, world, dt, random) {
     warden.alert = ALERT.STUNNED;
     return;
   }
-  const playerCell = world.playerCell;
-  const huntPath = findPath(world.grid, warden.cell, playerCell, world.blockedCells);
-  const huntDistance = huntPath ? huntPath.length - 1 : Infinity;
-  const canSense = huntDistance <= world.wardenSenseRadius || world.alarmTimer > 0;
+  const huntPath = findPath(world.grid, warden.cell, world.playerCell, world.blockedCells);
+  warden.huntDistance = huntPath ? huntPath.length - 1 : Infinity;
+  const canSense = warden.huntDistance <= world.wardenSenseRadius || world.alarmTimer > 0;
   warden.repathTimer -= dt;
   if (canSense) {
     warden.alert = ALERT.HUNT;
@@ -78,8 +77,11 @@ export function stunWardensNear(wardens, centre, radiusCells, seconds) {
   for (const w of wardens) {
     if (Math.hypot(w.px - centre.x, w.py - centre.y) <= radiusCells) {
       w.stunTimer = Math.max(w.stunTimer, seconds);
+      w.alert = ALERT.STUNNED;
       stunned++;
     }
   }
   return stunned;
 }
+
+export const ALERT = { PATROL: 'PATROL', HUNT: 'HUNT', STUNNED: 'STUNNED' };

@@ -6,14 +6,17 @@
 
 **Lantern Labyrinth** — a fog-bound maze game. Carry your lantern through five procedurally
 generated labyrinths, gather every Sun Key to unlock the Bell Gate, and escape before the
-clock dies — while stone wardens patrol, sense you, and HUNT along true shortest paths.
+clock dies — while stone wardens patrol, sense you, and HUNT along true shortest paths,
+their red pursuit line drawn on the board for you to break.
 
-- 🏮 **Fog of war + filling map** — the lantern's sight radius shrinks as oil drains; every
-  cell you light stays charted on the minimap (`MAP 63% charted`), dim in the maze itself.
-- 🗝 **Keys and a locked gate** — the Bell Gate is sealed until all Sun Keys are held; taking
-  a key sounds the alarm and wardens converge.
-- 👹 **Wardens with named alert states** — PATROL waypoints, HUNT (breadth-first pathfinding
-  to you), STUNNED by your lantern flare. The HUD always shows the loudest alert.
+- 🏮 **Fog, charted map, lantern light** — three readable bands: black fog where you have
+  never been, dim slate where your map is charted (`FILLING MAP 68%` + minimap + breadcrumb
+  trail), warm gold inside the lantern's dashed sight ring, which shrinks as oil drains.
+- 🗝 **Sun Key beacons + locked EXIT** — keys glow through fog with a labelled beacon; the
+  EXIT stays sealed (`EXIT 🔒 1/3 KEYS`) until every key is held, and taking one sounds the
+  alarm so wardens converge.
+- 👹 **Wardens with named alert states** — PATROL waypoints, HUNT (breadth-first pathfinding,
+  red dotted pursuit path, `DANGER — N steps!` meter), STUNNED by your lantern flare.
 - ◆ **Shards that matter** — refill lantern oil, add time, and build a combo multiplier.
 - ⚡ **Dash stamina, spike traps, compass aid, difficulty levels, touch pad + swipe.**
 - ⏱ **Timed and counted** — clock, score, steps, shards, map %, best escape time saved.
@@ -28,16 +31,17 @@ node serve.ts
 
 Controls: arrows / WASD to move, SHIFT to dash, SPACE for a lantern flare (stuns wardens,
 costs oil), P pause, M mute. Touch: on-screen pad or swipe. `?seed=N` replays a maze;
-`?selftest=1` runs the solvability / pathfinding / gate assertions in the console.
+`?selftest=1` runs the solvability / pathfinding / gate / trail assertions (12 checks).
 
 ## How it is built
 
 One job per file under `game/src/`: `mazeGeneration.js` (recursive-backtracker labyrinths,
 braided with loops, solvable by construction), `pathfinding.js` (BFS hunt paths + compass),
-`fogOfWar.js` (lantern sight radius + explored map), `wardenEnemies.js` (alert states),
-`renderMaze.js` (board, minimap, HUD, screens), `audioSynth.js`, `seededRandom.js`, and
-`main.js` (game loop, pickups, levels, screenshot presets). `main.ts` hands the game in
-with `buildDossier` from the kit's `vendor/makefun-game.ts`.
+`fogOfWar.js` (lantern sight radius + explored map), `wardenEnemies.js` (alert states +
+hunt distance), `renderMaze.js` (fog bands, hunt paths, minimap, HUD, screens),
+`audioSynth.js`, `seededRandom.js`, and `main.js` (game loop, pickups, levels, trail,
+screenshot presets). `main.ts` hands the game in with `buildDossier` from the kit's
+`vendor/makefun-game.ts`.
 
 ---
 
