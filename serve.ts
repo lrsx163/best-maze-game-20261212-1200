@@ -1,4 +1,5 @@
-// Tiny static server for local play: `node serve.ts` serves game/ on http://localhost:8080.
+// Tiny static server for local play: `node serve.ts` serves game/ on
+// http://localhost:8080 (override with --port N).
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';

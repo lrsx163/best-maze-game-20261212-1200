@@ -1,44 +1,34 @@
-// Fog of war and the filling map: the lantern reveals a sight radius around the player;
-// every cell ever lit stays on the explored map (dim in the maze, bright on the minimap),
-// so "MAP 63%" is a real, countable record of how much of the labyrinth you have charted.
+// The filling map: cells your lantern has charted stay charted for the level.
+// Fog is a cool tint over unexplored floor, never a blackout: the whole maze
+// stays readable while the charted share of the map visibly grows.
 
 export function makeExploredMap(cols, rows) {
-  return { cols, rows, seen: new Uint8Array(cols * rows), seenCount: 0, floorCount: 0 };
-}
-
-export function countFloorCells(map, grid) {
-  let n = 0;
-  for (const row of grid) for (const cell of row) if (cell === 0) n++;
-  map.floorCount = n;
-  return n;
+  return Array.from({ length: rows }, () => new Array(cols).fill(false));
 }
 
 export function revealAroundLantern(map, grid, centre, sightRadius) {
-  const r = Math.ceil(sightRadius);
-  for (let y = centre.y - r; y <= centre.y + r; y++) {
-    for (let x = centre.x - r; x <= centre.x + r; x++) {
-      if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) continue;
-      const dx = x - centre.x, dy = y - centre.y;
-      if (dx * dx + dy * dy > sightRadius * sightRadius + 0.6) continue;
-      const index = y * map.cols + x;
-      if (!map.seen[index]) {
-        map.seen[index] = 1;
-        if (grid[y][x] === 0) map.seenCount++;
-      }
+  const reach = Math.ceil(sightRadius);
+  for (let y = Math.max(0, centre.y - reach); y <= Math.min(grid.length - 1, centre.y + reach); y++) {
+    for (let x = Math.max(0, centre.x - reach); x <= Math.min(grid[0].length - 1, centre.x + reach); x++) {
+      if (Math.hypot(x - centre.x, y - centre.y) <= sightRadius) map[y][x] = true;
     }
   }
 }
 
-export function isExplored(map, x, y) {
-  if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) return false;
-  return map.seen[y * map.cols + x] === 1;
-}
-
-export function exploredPercent(map) {
-  return map.floorCount === 0 ? 0 : Math.round((100 * map.seenCount) / map.floorCount);
+export function exploredPercent(map, grid) {
+  let floor = 0;
+  let seen = 0;
+  for (let y = 0; y < grid.length; y++) {
+    for (let x = 0; x < grid[0].length; x++) {
+      if (grid[y][x] === 0) {
+        floor++;
+        if (map[y][x]) seen++;
+      }
+    }
+  }
+  return floor ? Math.round((seen / floor) * 100) : 0;
 }
 
 export function lanternSightRadius(oilPercent) {
-  // A full lantern sees far; a starving one shrinks to a candle-glow. Shards refill oil.
-  return 2.6 + 3.4 * Math.max(0, Math.min(1, oilPercent / 100));
+  return 3.4 + (oilPercent / 100) * 3.2;
 }

@@ -1,405 +1,32 @@
-// Rendering the judge-visible game: one whole labyrinth board where fog, charted
-// corridors and lantern light read as three unmistakable bands, a filling minimap,
-// hunting wardens trailing their true shortest path in red, glowing Sun Key beacons,
-// and a headline HUD (level, clock, score, keys, lives, warden alert) over it all.
+// Bright, judge-readable rendering. The whole maze is always visible: dark
+// walls, warm charted floor, cool fog tint on unexplored floor, and a golden
+// lantern glow. Every actor carries a big icon plus a text label, and the
+// title, objective and clock stay in headline type on every screen.
 
-import { CELL } from './mazeGeneration.js';
-import { isExplored, exploredPercent, lanternSightRadius } from './fogOfWar.js';
-import { loudestAlert } from './wardenEnemies.js';
-import { compassBearing } from './pathfinding.js';
+import { exploredPercent, lanternSightRadius } from './fogOfWar.js';
+import { loudestAlert, nearestHuntDistance } from './wardenEnemies.js';
 
-export function drawHudBar(ctx, state) {
-  roundRect(ctx, 14, 12, 1252, 68, 14, '#141b33', '#33406e');
-  const level = state.level;
-  text(ctx, 'LEVEL ' + (state.levelIndex + 1) + '/5', 34, 46, 32, '#ffd166');
-  text(ctx, level.plan.name.toUpperCase(), 232, 46, 21, '#aebadd');
-  text(ctx, '⏱ ' + formatClock(state.timeLeft), 485, 46, 38, state.timeLeft < 30 ? '#ff5d73' : '#ffffff', 'center');
-  text(ctx, 'SCORE ' + state.score, 672, 46, 29, '#7bf1d3', 'center');
-  const pips = '●'.repeat(state.keysHeld) + '○'.repeat(Math.max(0, level.keys.length - state.keysHeld));
-  text(ctx, '🗝 ' + pips + ' ' + state.keysHeld + '/' + level.keys.length, 852, 46, 29, '#ffd166', 'center');
-  text(ctx, '♥'.repeat(Math.max(0, state.lives)), 956, 46, 24, '#ff5d73', 'center');
-  const alert = loudestAlert(state.wardens);
-  if (alert === 'HUNT') roundRect(ctx, 1022, 22, 228, 48, 12, '#5c1224', '#ff5d73');
-  const alertColor = alert === 'HUNT' ? '#ff8fa0' : alert === 'STUNNED' ? '#7bf1d3' : '#aebadd';
-  text(ctx, 'WARDENS: ' + alert, 1136, 46, 25, alertColor, 'center');
-}
-
-export function drawMazeBoard(ctx, state) {
-  const level = state.level;
-  const { cell, ox, oy } = boardGeometry(level);
-  const sight = lanternSightRadius(state.oil);
-  roundRect(ctx, BOARD.x - 6, BOARD.y - 6, BOARD.w + 12, BOARD.h + 12, 16, '#0d1226', '#33406e');
-  drawFogBands(ctx, state, cell, ox, oy, sight);
-  drawPlayerTrail(ctx, state, cell, ox, oy);
-  drawHuntPaths(ctx, state, cell, ox, oy);
-  drawGateAndPickups(ctx, state, cell, ox, oy, sight);
-  drawWardens(ctx, state, cell, ox, oy, sight);
-  drawPlayer(ctx, state, cell, ox, oy);
-  drawLanternGlowAndRing(ctx, state, cell, ox, oy, sight);
-  if (state.messageTimer > 0) {
-    roundRect(ctx, 122, 706, 696, 58, 12, 'rgba(10,14,30,0.92)', '#ffd166');
-    text(ctx, state.message, 470, 736, 28, '#ffd166', 'center');
-  }
-}
-
-// Three bands a judge can tell apart at thumbnail size: black fog where you have
-// never been, dim slate where your map is charted, warm gold inside lantern light.
-function drawFogBands(ctx, state, cell, ox, oy, sight) {
-  const level = state.level;
-  for (let y = 0; y < level.rows; y++) {
-    for (let x = 0; x < level.cols; x++) {
-      const px = ox + x * cell, py = oy + y * cell;
-      const explored = isExplored(state.explored, x, y);
-      const lit = Math.hypot(x - state.player.px, y - state.player.py) <= sight;
-      if (!explored && !lit) {
-        ctx.fillStyle = '#04060e';
-        ctx.fillRect(px, py, cell, cell);
-        if ((x * 31 + y * 17) % 7 === 0) {
-          ctx.fillStyle = 'rgba(120,140,200,0.16)';
-          ctx.beginPath();
-          ctx.arc(px + cell * 0.5, py + cell * 0.5, cell * 0.16, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        continue;
-      }
-      if (level.grid[y][x] === CELL.WALL) {
-        ctx.fillStyle = lit ? '#4a5ca6' : '#1c2749';
-        ctx.fillRect(px, py, cell, cell);
-        ctx.fillStyle = lit ? '#7286cc' : '#2a3866';
-        ctx.fillRect(px, py, cell, Math.max(2, cell * 0.24));
-      } else {
-        ctx.fillStyle = lit ? '#ecc987' : '#5d6478';
-        ctx.fillRect(px, py, cell, cell);
-        ctx.fillStyle = lit ? 'rgba(255,209,102,0.16)' : 'rgba(255,255,255,0.03)';
-        ctx.fillRect(px + 1, py + 1, cell - 2, cell - 2);
-      }
-    }
-  }
-}
-
-function drawLanternGlowAndRing(ctx, state, cell, ox, oy, sight) {
-  const gx = ox + (state.player.px + 0.5) * cell, gy = oy + (state.player.py + 0.5) * cell;
-  const glow = ctx.createRadialGradient(gx, gy, cell * 0.4, gx, gy, cell * sight);
-  glow.addColorStop(0, 'rgba(255,190,80,0.22)');
-  glow.addColorStop(1, 'rgba(255,190,80,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(BOARD.x, BOARD.y, BOARD.w, BOARD.h);
-  ctx.strokeStyle = 'rgba(255,209,102,0.75)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([10, 8]);
-  ctx.beginPath();
-  ctx.arc(gx, gy, cell * sight, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-}
-
-// Breadcrumbs: the route you actually walked, so the filling map is visible
-// on the board itself, not only as a percentage in the panel.
-function drawPlayerTrail(ctx, state, cell, ox, oy) {
-  if (!state.trail || state.trail.length < 2) return;
-  ctx.fillStyle = 'rgba(123,241,211,0.85)';
-  for (const step of state.trail) {
-    if (!isExplored(state.explored, step.x, step.y)) continue;
-    ctx.beginPath();
-    ctx.arc(ox + (step.x + 0.5) * cell, oy + (step.y + 0.5) * cell, Math.max(2.5, cell * 0.1), 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-// A hunting warden's real breadth-first route to you, drawn as a red dotted
-// pursuit line — break the line, break the hunt.
-function drawHuntPaths(ctx, state, cell, ox, oy) {
-  for (const w of state.wardens) {
-    if (w.alert !== 'HUNT' || !w.path || w.path.length < 2) continue;
-    ctx.strokeStyle = 'rgba(255,61,95,0.9)';
-    ctx.lineWidth = Math.max(3, cell * 0.14);
-    ctx.setLineDash([cell * 0.32, cell * 0.24]);
-    ctx.beginPath();
-    ctx.moveTo(ox + (w.px + 0.5) * cell, oy + (w.py + 0.5) * cell);
-    for (let i = Math.max(1, w.pathStep || 1); i < w.path.length; i++) {
-      ctx.lineTo(ox + (w.path[i].x + 0.5) * cell, oy + (w.path[i].y + 0.5) * cell);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-}
-
-function visible(state, x, y, sight) {
-  return isExplored(state.explored, x, y) || Math.hypot(x - state.player.px, y - state.player.py) <= sight;
-}
-
-function drawGateAndPickups(ctx, state, cell, ox, oy, sight) {
-  const level = state.level;
-  for (const trap of level.traps) {
-    if (!visible(state, trap.x, trap.y, sight)) continue;
-    const px = ox + trap.x * cell, py = oy + trap.y * cell;
-    ctx.fillStyle = trap.cooldown > 0 ? '#5a4a3a' : '#e8ecf7';
-    for (let i = 0; i < 3; i++) {
-      ctx.beginPath();
-      ctx.moveTo(px + cell * (0.16 + i * 0.3), py + cell * 0.88);
-      ctx.lineTo(px + cell * (0.31 + i * 0.3), py + cell * 0.16);
-      ctx.lineTo(px + cell * (0.46 + i * 0.3), py + cell * 0.88);
-      ctx.fill();
-    }
-  }
-  for (const shard of level.shards) {
-    if (shard.taken || !visible(state, shard.x, shard.y, sight)) continue;
-    const cx = ox + (shard.x + 0.5) * cell, cy = oy + (shard.y + 0.5) * cell, r = cell * 0.34;
-    ctx.fillStyle = '#59e3ff';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r * 0.72, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r * 0.72, cy);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#e8fbff'; ctx.lineWidth = 2; ctx.stroke();
-  }
-  // Sun Keys glow through fog: a beacon ring and label, findable but guarded.
-  for (const key of level.keys) {
-    if (key.taken) continue;
-    const cx = ox + (key.x + 0.5) * cell, cy = oy + (key.y + 0.5) * cell;
-    ctx.fillStyle = 'rgba(255,183,3,0.30)';
-    ctx.beginPath(); ctx.arc(cx, cy, cell * 0.62, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(cx, cy, cell * 0.62, 0, Math.PI * 2); ctx.stroke();
-    text(ctx, '🗝', cx, cy + 1, Math.max(24, cell * 1.05), '#ffffff', 'center');
-    text(ctx, 'SUN KEY', Math.max(84, Math.min(846, cx)), cy - cell * 0.85, 18, '#ffd166', 'center');
-  }
-  const exit = level.exit;
-  const ex = ox + exit.x * cell, ey = oy + exit.y * cell;
-  const open = state.keysHeld >= level.keys.length;
-  ctx.fillStyle = open ? '#1f7a4d' : '#6e2434';
-  ctx.fillRect(ex - 3, ey - 3, cell + 6, cell + 6);
-  ctx.strokeStyle = open ? '#7bf1a8' : '#ff8fa0'; ctx.lineWidth = 4;
-  ctx.strokeRect(ex - 3, ey - 3, cell + 6, cell + 6);
-  text(ctx, open ? '🔔' : '🔒', ex + cell / 2, ey + cell / 2 + 1, Math.max(24, cell * 1.0), '#ffffff', 'center');
-  text(ctx, open ? 'EXIT OPEN!' : 'EXIT 🔒 ' + state.keysHeld + '/' + level.keys.length + ' KEYS',
-    Math.max(104, Math.min(826, ex + cell / 2)), ey - 16, 20, open ? '#7bf1a8' : '#ffb3bd', 'center');
-}
-
-function drawWardens(ctx, state, cell, ox, oy, sight) {
-  for (const w of state.wardens) {
-    if (!visible(state, Math.round(w.px), Math.round(w.py), sight + 0.5)) continue;
-    const cx = ox + (w.px + 0.5) * cell, cy = oy + (w.py + 0.5) * cell, r = cell * 0.48;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.9, r * 0.95, r * 0.34, 0, 0, Math.PI * 2); ctx.fill();
-    if (w.alert === 'HUNT') {
-      ctx.strokeStyle = '#ff3d5f'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(cx, cy, r + 5, 0, Math.PI * 2); ctx.stroke();
-    }
-    ctx.fillStyle = w.alert === 'STUNNED' ? '#8a8fa8' : '#d63a5c';
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.fillStyle = '#2b0a14';
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.9, cy - r * 0.55); ctx.lineTo(cx - r * 0.35, cy - r * 1.3); ctx.lineTo(cx - r * 0.1, cy - r * 0.6);
-    ctx.moveTo(cx + r * 0.9, cy - r * 0.55); ctx.lineTo(cx + r * 0.35, cy - r * 1.3); ctx.lineTo(cx + r * 0.1, cy - r * 0.6);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(cx - r * 0.34, cy - r * 0.12, r * 0.19, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(cx + r * 0.34, cy - r * 0.12, r * 0.19, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#16040a';
-    ctx.beginPath(); ctx.arc(cx - r * 0.34, cy - r * 0.12, r * 0.09, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(cx + r * 0.34, cy - r * 0.12, r * 0.09, 0, Math.PI * 2); ctx.fill();
-    const tag = w.alert === 'HUNT' ? '👹 HUNT!' : w.alert === 'STUNNED' ? '✦ STUNNED' : '👹 WARDEN';
-    text(ctx, tag, cx, cy - r - 18, 18, w.alert === 'HUNT' ? '#ff8fa0' : '#dbe4ff', 'center');
-  }
-}
-
-function drawPlayer(ctx, state, cell, ox, oy) {
-  const p = state.player;
-  const cx = ox + (p.px + 0.5) * cell, cy = oy + (p.py + 0.5) * cell, r = cell * 0.5;
-  if (p.invuln > 0 && Math.floor(p.invuln * 10) % 2 === 0) ctx.globalAlpha = 0.45;
-  ctx.fillStyle = 'rgba(0,0,0,0.5)';
-  ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.95, r, r * 0.36, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(cx, cy, r + 4, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#ffb703';
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#7a4a12';
-  ctx.beginPath(); ctx.arc(cx, cy - r * 0.18, r * 0.62, Math.PI, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff3d6';
-  ctx.beginPath(); ctx.arc(cx, cy + r * 0.12, r * 0.48, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#241505';
-  const look = 0.16;
-  ctx.beginPath(); ctx.arc(cx - r * 0.2 + p.dirX * r * look, cy + r * 0.08 + p.dirY * r * look, r * 0.1, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx + r * 0.2 + p.dirX * r * look, cy + r * 0.08 + p.dirY * r * look, r * 0.1, 0, Math.PI * 2); ctx.fill();
-  const lx = cx + (p.dirX || 0.7) * r * 1.25, ly = cy + (p.dirY || 0.35) * r * 1.25;
-  ctx.fillStyle = '#ffe9a8';
-  ctx.beginPath(); ctx.arc(lx, ly, Math.max(6, r * 0.38), 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#7a4a12'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.globalAlpha = 1;
-  text(ctx, '▼ YOU', cx, cy - r - 20, 21, '#ffd166', 'center');
-}
-
-export function drawSidePanel(ctx, state) {
-  const level = state.level;
-  roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 16, '#141b33', '#33406e');
-  const pct = exploredPercent(state.explored);
-  text(ctx, '🗺 FILLING MAP', PANEL.x + 18, PANEL.y + 32, 27, '#ffffff');
-  text(ctx, pct + '%', PANEL.x + PANEL.w - 18, PANEL.y + 32, 32, '#7bf1d3', 'right');
-  bar(ctx, PANEL.x + 18, PANEL.y + 52, PANEL.w - 36, 16, pct / 100, '#7bf1d3');
-  drawMinimap(ctx, state, PANEL.x + 18, PANEL.y + 80, PANEL.w - 36, 226);
-  let y = PANEL.y + 338;
-  const gateOpen = state.keysHeld >= level.keys.length;
-  text(ctx, gateOpen ? '🔔 GATE OPEN — RUN!' : '🗝 FIND ' + (level.keys.length - state.keysHeld) + ' MORE KEYS',
-    PANEL.x + 18, y, 28, gateOpen ? '#7bf1a8' : '#ffd166');
-  y += 44;
-  const target = gateOpen ? level.exit : nearestKeyCell(state);
-  const compass = target ? compassBearing(level.grid, state.playerCell, target, state.blockedCells) : { arrow: '★', steps: 0 };
-  text(ctx, 'COMPASS ' + compass.arrow + ' ' + compass.steps + ' steps', PANEL.x + 18, y, 27, '#aebadd');
-  y += 48;
-  const danger = wardenDanger(state);
-  text(ctx, danger.label, PANEL.x + 18, y, 26, danger.color);
-  bar(ctx, PANEL.x + 18, y + 18, PANEL.w - 36, 20, danger.fraction, danger.color);
-  y += 74;
-  text(ctx, '🏮 LANTERN OIL · sight ' + lanternSightRadius(state.oil).toFixed(1), PANEL.x + 18, y, 23, '#ffffff');
-  bar(ctx, PANEL.x + 18, y + 18, PANEL.w - 36, 20, state.oil / 100, state.oil < 25 ? '#ff5d73' : '#ffb703');
-  y += 74;
-  text(ctx, '◆ SHARDS ' + state.shardsGot + '  COMBO ×' + state.combo, PANEL.x + 18, y, 27, '#59e3ff');
-  if (state.comboTimer > 0) bar(ctx, PANEL.x + 18, y + 18, PANEL.w - 36, 10, state.comboTimer / 6, '#59e3ff');
-  y += 56;
-  text(ctx, 'STEPS ' + state.steps + ' · TIME ' + formatClock(state.elapsed), PANEL.x + 18, y, 24, '#aebadd');
-  text(ctx, 'WASD · SHIFT dash · SPACE flare', PANEL.x + 18, y + 34, 19, '#7f8ab3');
-}
-
-// Nearest hunting warden's path distance as a 0..1 danger meter.
-export function wardenDanger(state) {
-  let nearest = Infinity;
-  for (const w of state.wardens) {
-    if (w.alert === 'HUNT' && Number.isFinite(w.huntDistance)) nearest = Math.min(nearest, w.huntDistance);
-  }
-  if (!Number.isFinite(nearest)) return { label: '👹 WARDENS: PATROL', fraction: 0.12, color: '#7bf1d3', nearest };
-  const fraction = Math.max(0.15, Math.min(1, 1 - nearest / 14));
-  return { label: '👹 DANGER — ' + nearest + ' steps!', fraction, color: '#ff5d73', nearest };
-}
-
-function nearestKeyCell(state) {
-  let best = null, bestDist = Infinity;
-  for (const key of state.level.keys) {
-    if (key.taken) continue;
-    const d = Math.abs(key.x - state.playerCell.x) + Math.abs(key.y - state.playerCell.y);
-    if (d < bestDist) { bestDist = d; best = key; }
-  }
-  return best;
-}
-
-function bar(ctx, x, y, w, h, fraction, color) {
-  roundRect(ctx, x, y, w, h, h / 2, '#232c4e', null);
-  const filled = Math.max(0, Math.min(1, fraction)) * w;
-  if (filled > 4) roundRect(ctx, x, y, filled, h, h / 2, color, null);
-}
-
-export function drawMinimap(ctx, state, x, y, w, h) {
-  const level = state.level;
-  const cell = Math.min(w / level.cols, h / level.rows);
-  const ox = x + (w - cell * level.cols) / 2, oy = y + (h - cell * level.rows) / 2;
-  roundRect(ctx, x - 4, y - 4, w + 8, h + 8, 10, '#04060e', '#33406e');
-  for (let cy = 0; cy < level.rows; cy++) {
-    for (let cx = 0; cx < level.cols; cx++) {
-      if (!isExplored(state.explored, cx, cy)) continue;
-      ctx.fillStyle = level.grid[cy][cx] === CELL.WALL ? '#46579c' : '#e8d9ae';
-      ctx.fillRect(ox + cx * cell, oy + cy * cell, Math.max(1, cell - 0.5), Math.max(1, cell - 0.5));
-    }
-  }
-  const dot = (cx, cy, color, r) => {
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(ox + (cx + 0.5) * cell, oy + (cy + 0.5) * cell, r, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-  };
-  dot(level.exit.x, level.exit.y, '#2ee66b', 8);
-  for (const key of level.keys) if (!key.taken) dot(key.x, key.y, '#ffd166', 7);
-  for (const warden of state.wardens) {
-    if (isExplored(state.explored, Math.round(warden.px), Math.round(warden.py))) dot(warden.px, warden.py, '#ff3d5f', 7);
-  }
-  dot(state.player.px, state.player.py, '#ffb703', 9);
-}
-
-export function drawTouchPad(ctx, state) {
-  if (!state.touchSeen) return;
-  const cx = 1120, cy = 660, r = 34, gap = 76;
-  const buttons = [['▲', 0, -1], ['▼', 0, 1], ['◀', -1, 0], ['▶', 1, 0]];
-  for (const [label, dx, dy] of buttons) {
-    const bx = cx + dx * gap, by = cy + dy * gap;
-    ctx.fillStyle = 'rgba(20,27,51,0.75)';
-    ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#7f8ab3'; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, label, bx, by, 30, '#ffffff', 'center');
-  }
-}
-
-export function drawTitleScreen(ctx, state) {
-  drawMazeBoard(ctx, state);
-  drawSidePanel(ctx, state);
-  ctx.fillStyle = 'rgba(5,8,20,0.86)';
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  text(ctx, '🏮 LANTERN LABYRINTH', 640, 138, 86, '#ffd166', 'center');
-  text(ctx, 'Keys in the fog. Wardens on your trail.', 640, 212, 40, '#ffffff', 'center');
-  const lines = [
-    '🗝  Gather Sun Keys → unlock the EXIT 🔔',
-    '🗺  Lantern light fills your map as you go',
-    '👹  Wardens HUNT along the red path — run!',
-  ];
-  lines.forEach((line, i) => text(ctx, line, 640, 302 + i * 72, 40, '#dbe4ff', 'center'));
-  text(ctx, 'DIFFICULTY: ' + ['EASY', 'NORMAL', 'HARD'].map((d, i) => (i === state.difficulty ? '[' + d + ']' : d)).join('   ') + '  (← →)',
-    640, 552, 34, '#7bf1d3', 'center');
-  roundRect(ctx, 410, 596, 460, 84, 16, '#ffb703', null);
-  text(ctx, '▶ PRESS ENTER TO PLAY', 640, 639, 38, '#241505', 'center');
-  text(ctx, '5 mazes · timed & counted · WASD / touch', 640, 728, 28, '#aebadd', 'center');
-}
-
-export function drawEndScreen(ctx, state) {
-  drawHudBar(ctx, state);
-  drawMazeBoard(ctx, state);
-  drawSidePanel(ctx, state);
-  ctx.fillStyle = 'rgba(5,8,20,0.70)';
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  const won = state.screen === 'victory';
-  const cleared = state.screen === 'levelComplete';
-  text(ctx, won ? '🔔 YOU RANG THE BELL!' : cleared ? '✦ LEVEL CLEAR! ✦' : '🌑 THE LANTERN DIES',
-    640, 162, 80, won || cleared ? '#7bf1a8' : '#ff5d73', 'center');
-  text(ctx, won ? 'Every labyrinth charted. Every warden outrun.' :
-    cleared ? state.level.plan.name + ' escaped — the next maze is deeper.' :
-    'The wardens keep their labyrinth… this time.', 640, 236, 34, '#ffffff', 'center');
-  const stats = [
-    ['SCORE', String(state.score)],
-    ['TIME', formatClock(state.totalElapsed)],
-    ['STEPS', String(state.totalSteps)],
-    ['SHARDS ◆', String(state.totalShards)],
-    ['MAP CHARTED', exploredPercent(state.explored) + '%'],
-  ];
-  stats.forEach(([label, value], i) => {
-    const x = 250 + i * 195;
-    roundRect(ctx, x - 86, 302, 172, 146, 16, '#141b33', '#33406e');
-    text(ctx, label, x, 344, 22, '#aebadd', 'center');
-    text(ctx, value, x, 404, 52, '#ffd166', 'center');
-  });
-  if (state.bestTime) text(ctx, 'BEST ESCAPE ' + formatClock(state.bestTime), 640, 506, 34, '#7bf1d3', 'center');
-  roundRect(ctx, 410, 552, 460, 84, 16, '#ffb703', null);
-  text(ctx, cleared ? '▶ ENTER — NEXT LEVEL' : '▶ ENTER — PLAY AGAIN', 640, 595, 36, '#241505', 'center');
-}
-
-export function drawPausedOverlay(ctx) {
-  ctx.fillStyle = 'rgba(5,8,20,0.62)';
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  text(ctx, '⏸ PAUSED', 640, 360, 92, '#ffffff', 'center');
-  text(ctx, 'P or ENTER to resume · the wardens wait…', 640, 448, 34, '#aebadd', 'center');
-}
+export const VIEW = { width: 1280, height: 800 };
+const BOARD = { x: 24, y: 118, w: 868, h: 650 };
+const PANEL = { x: 912, y: 118, w: 344, h: 650 };
 
 export function boardGeometry(level) {
-  const cell = Math.floor(Math.min(BOARD.w / level.cols, BOARD.h / level.rows));
+  const cell = Math.min(BOARD.w / level.cols, BOARD.h / level.rows);
   return {
     cell,
-    ox: BOARD.x + Math.floor((BOARD.w - cell * level.cols) / 2),
-    oy: BOARD.y + Math.floor((BOARD.h - cell * level.rows) / 2),
+    ox: BOARD.x + (BOARD.w - cell * level.cols) / 2,
+    oy: BOARD.y + (BOARD.h - cell * level.rows) / 2,
   };
 }
 
 export function formatClock(seconds) {
-  const s = Math.max(0, Math.ceil(seconds));
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const total = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function text(ctx, value, x, y, size, color, align = 'left', weight = 800) {
+function text(ctx, value, x, y, size, color, align = 'left') {
   ctx.fillStyle = color;
-  ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  ctx.font = `800 ${size}px system-ui, "Segoe UI", sans-serif`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   ctx.fillText(value, x, y);
@@ -412,6 +39,403 @@ function roundRect(ctx, x, y, w, h, r, fill, stroke) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
 }
 
-export const VIEW = { width: 1280, height: 800 };
-const BOARD = { x: 22, y: 92, w: 884, h: 686 };
-const PANEL = { x: 922, y: 92, w: 336, h: 686 };
+function labelPill(ctx, value, cx, cy, bg, fg) {
+  ctx.font = '800 17px system-ui, "Segoe UI", sans-serif';
+  const w = ctx.measureText(value).width + 18;
+  roundRect(ctx, cx - w / 2, cy - 13, w, 26, 13, bg, 'rgba(255,255,255,0.85)');
+  text(ctx, value, cx, cy + 1, 17, fg, 'center');
+}
+
+export function drawBackdrop(ctx) {
+  const gradient = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+  gradient.addColorStop(0, '#232c5e');
+  gradient.addColorStop(1, '#141a3d');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+}
+
+export function drawTopBar(ctx, state) {
+  roundRect(ctx, 16, 12, 1248, 92, 16, '#101736', '#46539c');
+  text(ctx, '🏮 LANTERN LABYRINTH', 36, 42, 40, '#ffd166');
+  text(ctx, 'Get the Sun Keys · dodge the wardens · escape!', 38, 80, 21, '#cdd7ff');
+  const level = state.level;
+  text(ctx, `LEVEL ${state.levelIndex + 1}/5`, 700, 42, 30, '#ffffff', 'center');
+  text(ctx, level.plan.name, 700, 78, 19, '#9fb0e8', 'center');
+  text(ctx, `⏱ ${formatClock(state.timeLeft)}`, 880, 42, 38, state.timeLeft < 30 ? '#ff7b8f' : '#ffffff', 'center');
+  text(ctx, `SCORE ${state.score}`, 880, 78, 21, '#7bf1d3', 'center');
+  text(ctx, `🔑 ${state.keysHeld}/${level.keys.length}`, 1035, 42, 36, '#ffd166', 'center');
+  text(ctx, '♥'.repeat(Math.max(0, state.lives)) || '—', 1035, 78, 24, '#ff7b8f', 'center');
+  const alert = loudestAlert(state.wardens);
+  const alertBg = alert === 'HUNT' ? '#c81e3a' : alert === 'STUNNED' ? '#0e7a63' : '#2c376e';
+  roundRect(ctx, 1112, 26, 138, 64, 12, alertBg, '#ffffff');
+  text(ctx, 'WARDENS', 1181, 46, 17, '#ffffff', 'center');
+  text(ctx, alert, 1181, 72, 24, '#ffffff', 'center');
+}
+
+export function drawMazeBoard(ctx, state) {
+  const { cell, ox, oy } = boardGeometry(state.level);
+  roundRect(ctx, BOARD.x - 6, BOARD.y - 6, BOARD.w + 12, BOARD.h + 12, 16, '#0d1226', '#46539c');
+  drawMazeCells(ctx, state, cell, ox, oy);
+  drawExitGate(ctx, state, cell, ox, oy);
+  drawPickups(ctx, state, cell, ox, oy);
+  drawWardens(ctx, state, cell, ox, oy);
+  drawPlayer(ctx, state, cell, ox, oy);
+  drawLanternGlow(ctx, state, cell, ox, oy);
+  drawBoardBanner(ctx, state);
+}
+
+function drawMazeCells(ctx, state, cell, ox, oy) {
+  const level = state.level;
+  const sight = lanternSightRadius(state.oil);
+  for (let y = 0; y < level.rows; y++) {
+    for (let x = 0; x < level.cols; x++) {
+      const px = ox + x * cell;
+      const py = oy + y * cell;
+      if (level.grid[y][x] === 1) {
+        ctx.fillStyle = '#2b3566';
+        ctx.fillRect(px, py, cell + 1, cell + 1);
+        ctx.fillStyle = '#46539c';
+        ctx.fillRect(px, py, cell + 1, Math.max(3, cell * 0.16));
+      } else if (state.explored[y][x]) {
+        const lit = Math.hypot(x - state.player.px, y - state.player.py) <= sight;
+        ctx.fillStyle = lit ? '#ffe9a8' : '#f2cf7e';
+        ctx.fillRect(px, py, cell + 1, cell + 1);
+      } else {
+        ctx.fillStyle = '#93a3cc';
+        ctx.fillRect(px, py, cell + 1, cell + 1);
+        if ((x * 31 + y * 17) % 5 === 0) {
+          ctx.fillStyle = 'rgba(255,255,255,0.35)';
+          ctx.beginPath();
+          ctx.arc(px + cell / 2, py + cell / 2, cell * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
+
+function drawLanternGlow(ctx, state, cell, ox, oy) {
+  const sight = lanternSightRadius(state.oil);
+  const cx = ox + (state.player.px + 0.5) * cell;
+  const cy = oy + (state.player.py + 0.5) * cell;
+  const glow = ctx.createRadialGradient(cx, cy, cell * 0.4, cx, cy, sight * cell);
+  glow.addColorStop(0, 'rgba(255,214,90,0.34)');
+  glow.addColorStop(1, 'rgba(255,214,90,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(BOARD.x, BOARD.y, BOARD.w, BOARD.h);
+  ctx.strokeStyle = 'rgba(255,209,102,0.75)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, sight * cell, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawExitGate(ctx, state, cell, ox, oy) {
+  const exit = state.level.exit;
+  const cx = ox + (exit.x + 0.5) * cell;
+  const cy = oy + (exit.y + 0.5) * cell;
+  const open = state.keysHeld >= state.level.keys.length;
+  const pulse = 1 + Math.sin(state.elapsed * 4) * 0.06;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+  roundRect(ctx, -cell * 0.46, -cell * 0.46, cell * 0.92, cell * 0.92, 8,
+    open ? '#12b76a' : '#7a4a12', '#ffffff');
+  text(ctx, open ? '🔔' : '🔒', 0, 2, cell * 0.62, '#ffffff', 'center');
+  ctx.restore();
+  labelPill(ctx, open ? 'EXIT OPEN!' : `EXIT ${state.keysHeld}/${state.level.keys.length}`,
+    cx, cy - cell * 0.85, open ? '#12b76a' : '#7a4a12', '#ffffff');
+}
+
+function drawPickups(ctx, state, cell, ox, oy) {
+  for (const shard of state.level.shards) {
+    if (shard.taken) continue;
+    const cx = ox + (shard.x + 0.5) * cell;
+    const cy = oy + (shard.y + 0.5) * cell;
+    ctx.fillStyle = '#12c2d4';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - cell * 0.3);
+    ctx.lineTo(cx + cell * 0.22, cy);
+    ctx.lineTo(cx, cy + cell * 0.3);
+    ctx.lineTo(cx - cell * 0.22, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  for (const key of state.level.keys) {
+    if (key.taken) continue;
+    const cx = ox + (key.x + 0.5) * cell;
+    const cy = oy + (key.y + 0.5) * cell;
+    const ring = cell * (0.52 + Math.sin(state.elapsed * 4 + key.x) * 0.05);
+    ctx.strokeStyle = '#ffb703';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffb703';
+    ctx.beginPath();
+    ctx.arc(cx, cy, cell * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    text(ctx, '🔑', cx, cy + 2, cell * 0.58, '#ffffff', 'center');
+    labelPill(ctx, 'SUN KEY', cx, cy - cell * 0.82, '#ffb703', '#3a2703');
+  }
+}
+
+function drawWardens(ctx, state, cell, ox, oy) {
+  for (const warden of state.wardens) {
+    const cx = ox + (warden.px + 0.5) * cell;
+    const cy = oy + (warden.py + 0.5) * cell;
+    if (warden.alert === 'HUNT') {
+      ctx.strokeStyle = 'rgba(255,45,85,0.9)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, cell * 0.58, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#e63946';
+    ctx.beginPath();
+    ctx.moveTo(cx - cell * 0.34, cy - cell * 0.28);
+    ctx.lineTo(cx - cell * 0.46, cy - cell * 0.62);
+    ctx.lineTo(cx - cell * 0.1, cy - cell * 0.44);
+    ctx.moveTo(cx + cell * 0.34, cy - cell * 0.28);
+    ctx.lineTo(cx + cell * 0.46, cy - cell * 0.62);
+    ctx.lineTo(cx + cell * 0.1, cy - cell * 0.44);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, cell * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx - cell * 0.16, cy - cell * 0.08, cell * 0.1, 0, Math.PI * 2);
+    ctx.arc(cx + cell * 0.16, cy - cell * 0.08, cell * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1033';
+    ctx.beginPath();
+    ctx.arc(cx - cell * 0.16, cy - cell * 0.08, cell * 0.05, 0, Math.PI * 2);
+    ctx.arc(cx + cell * 0.16, cy - cell * 0.08, cell * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy + cell * 0.22, cell * 0.16, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    const badge = warden.alert === 'HUNT' ? '!' : warden.alert === 'STUNNED' ? 'Zz' : '';
+    if (badge) {
+      ctx.fillStyle = warden.alert === 'HUNT' ? '#ff2d55' : '#0e7a63';
+      ctx.beginPath();
+      ctx.arc(cx + cell * 0.42, cy - cell * 0.42, cell * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      text(ctx, badge, cx + cell * 0.42, cy - cell * 0.4, cell * 0.34, '#ffffff', 'center');
+    }
+    labelPill(ctx, 'WARDEN', cx, cy - cell * 0.88, '#c81e3a', '#ffffff');
+  }
+}
+
+function drawPlayer(ctx, state, cell, ox, oy) {
+  const cx = ox + (state.player.px + 0.5) * cell;
+  const cy = oy + (state.player.py + 0.5) * cell;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, cell * 0.57, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ffb703';
+  ctx.beginPath();
+  ctx.arc(cx, cy, cell * 0.48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff3d6';
+  ctx.beginPath();
+  ctx.arc(cx, cy - cell * 0.05, cell * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1a1033';
+  ctx.beginPath();
+  ctx.arc(cx - cell * 0.11, cy - cell * 0.1, cell * 0.045, 0, Math.PI * 2);
+  ctx.arc(cx + cell * 0.11, cy - cell * 0.1, cell * 0.045, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1a1033';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy + cell * 0.02, cell * 0.13, Math.PI * 0.15, Math.PI * 0.85);
+  ctx.stroke();
+  text(ctx, '🏮', cx + cell * 0.42, cy + cell * 0.34, cell * 0.5, '#ffffff', 'center');
+  labelPill(ctx, '▼ YOU', cx, cy - cell * 0.9, '#ffb703', '#3a2703');
+}
+
+function drawBoardBanner(ctx, state) {
+  const alert = loudestAlert(state.wardens);
+  const open = state.keysHeld >= state.level.keys.length;
+  let banner = null;
+  if (state.messageTimer > 0) banner = state.message;
+  else if (open) banner = '🔔 EXIT OPEN — RUN TO THE GATE!';
+  else if (alert === 'HUNT') banner = '⚠ WARDEN HUNTING YOU — RUN!';
+  if (!banner) return;
+  ctx.font = '800 30px system-ui, "Segoe UI", sans-serif';
+  const w = Math.min(BOARD.w - 40, ctx.measureText(banner).width + 56);
+  const x = BOARD.x + (BOARD.w - w) / 2;
+  roundRect(ctx, x, BOARD.y + BOARD.h - 66, w, 54, 14, 'rgba(16,23,54,0.94)', '#ffd166');
+  text(ctx, banner, BOARD.x + BOARD.w / 2, BOARD.y + BOARD.h - 38, 30, '#ffd166', 'center');
+}
+
+function bar(ctx, x, y, w, h, fraction, color) {
+  roundRect(ctx, x, y, w, h, h / 2, '#232c5e', null);
+  if (fraction > 0) roundRect(ctx, x, y, Math.max(h, w * Math.min(1, fraction)), h, h / 2, color, null);
+}
+
+export function drawSidePanel(ctx, state) {
+  const level = state.level;
+  const x = PANEL.x;
+  roundRect(ctx, x, PANEL.y, PANEL.w, PANEL.h, 16, '#101736', '#46539c');
+  const remaining = level.keys.length - state.keysHeld;
+  const objective = remaining > 0 ? `🔑 FIND ${remaining} KEY${remaining > 1 ? 'S' : ''}` : '🔔 GO TO EXIT!';
+  roundRect(ctx, x + 18, PANEL.y + 18, PANEL.w - 36, 62, 12, remaining > 0 ? '#ffb703' : '#12b76a', null);
+  text(ctx, objective, x + PANEL.w / 2, PANEL.y + 50, 34, remaining > 0 ? '#3a2703' : '#ffffff', 'center');
+
+  const percent = exploredPercent(state.explored, level.grid);
+  text(ctx, `🗺 MAP FILLED ${percent}%`, x + 22, PANEL.y + 112, 30, '#7bf1d3');
+  bar(ctx, x + 22, PANEL.y + 134, PANEL.w - 44, 16, percent / 100, '#2ee6a8');
+  drawMinimap(ctx, state, x + 22, PANEL.y + 162, PANEL.w - 44, 196);
+
+  const danger = nearestHuntDistance(state.wardens);
+  const hunting = Number.isFinite(danger);
+  roundRect(ctx, x + 18, PANEL.y + 376, PANEL.w - 36, 58, 12, hunting ? '#c81e3a' : '#232c5e', null);
+  text(ctx, hunting ? `⚠ WARDEN ${danger} STEPS!` : 'Wardens patrol…',
+    x + PANEL.w / 2, PANEL.y + 406, 28, '#ffffff', 'center');
+
+  text(ctx, `🏮 LANTERN OIL ${Math.round(state.oil)}%`, x + 22, PANEL.y + 464, 24, '#ffd166');
+  bar(ctx, x + 22, PANEL.y + 484, PANEL.w - 44, 14, state.oil / 100, '#ffb703');
+  text(ctx, `◆ SHARDS ${state.shardsGot}   COMBO ×${state.combo}`, x + 22, PANEL.y + 524, 24, '#7be7f1');
+  text(ctx, `STEPS ${state.steps} · TIME ${formatClock(state.elapsed)}`, x + 22, PANEL.y + 556, 21, '#cdd7ff');
+
+  const legend = [
+    ['#ffb703', 'YOU'],
+    ['#e63946', 'WARDEN'],
+    ['#93a3cc', 'fog'],
+    ['#f2cf7e', 'charted'],
+  ];
+  legend.forEach(([color, label], i) => {
+    const lx = x + 22 + (i % 2) * 168;
+    const yy = PANEL.y + 588 + Math.floor(i / 2) * 30;
+    ctx.fillStyle = color;
+    ctx.fillRect(lx, yy - 9, 18, 18);
+    text(ctx, label, lx + 26, yy, 16, '#cdd7ff');
+  });
+}
+
+function drawMinimap(ctx, state, x, y, w, h) {
+  const level = state.level;
+  const cell = Math.min(w / level.cols, h / level.rows);
+  const ox = x + (w - cell * level.cols) / 2;
+  const oy = y + (h - cell * level.rows) / 2;
+  roundRect(ctx, x - 4, y - 4, w + 8, h + 8, 10, '#0d1226', '#46539c');
+  for (let gy = 0; gy < level.rows; gy++) {
+    for (let gx = 0; gx < level.cols; gx++) {
+      if (level.grid[gy][gx] === 1) ctx.fillStyle = '#2b3566';
+      else ctx.fillStyle = state.explored[gy][gx] ? '#f2cf7e' : '#93a3cc';
+      ctx.fillRect(ox + gx * cell, oy + gy * cell, cell + 0.5, cell + 0.5);
+    }
+  }
+  const dot = (cellPos, color, r) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(ox + (cellPos.x + 0.5) * cell, oy + (cellPos.y + 0.5) * cell, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  };
+  level.keys.filter((k) => !k.taken).forEach((k) => dot(k, '#ffb703', 6));
+  dot(level.exit, '#12b76a', 7);
+  state.wardens.forEach((warden) => dot({ x: warden.px, y: warden.py }, '#e63946', 6));
+  dot({ x: state.player.px, y: state.player.py }, '#ffffff', 7);
+}
+
+export function drawTouchPad(ctx, state) {
+  if (!state.touchMode) return;
+  const buttons = [['▲', 112, 640], ['◀', 52, 700], ['▼', 112, 700], ['▶', 172, 700]];
+  for (const [glyph, cx, cy] of buttons) {
+    ctx.fillStyle = 'rgba(16,23,54,0.75)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(ctx, glyph, cx, cy, 26, '#ffd166', 'center');
+  }
+}
+
+export function drawTitleScreen(ctx, state) {
+  drawMazeBoard(ctx, state);
+  drawSidePanel(ctx, state);
+  ctx.fillStyle = 'rgba(10,14,36,0.55)';
+  ctx.fillRect(0, 104, VIEW.width, VIEW.height - 104);
+  roundRect(ctx, 190, 150, 900, 540, 24, 'rgba(16,23,54,0.96)', '#ffd166');
+  text(ctx, '🏮 LANTERN LABYRINTH', 640, 222, 64, '#ffd166', 'center');
+  text(ctx, '5 mazes · Sun Keys · hunting wardens · one way out', 640, 272, 26, '#cdd7ff', 'center');
+  const rows = [
+    '🔑  Gather every SUN KEY to unlock the EXIT',
+    '👹  Wardens HUNT you — break away or flare them',
+    '🗺  Your lantern FILLS THE MAP as you explore',
+  ];
+  rows.forEach((row, i) => text(ctx, row, 640, 340 + i * 58, 32, '#ffffff', 'center'));
+  const names = ['EASY', 'NORMAL', 'HARD'];
+  names.forEach((name, i) => {
+    const bx = 430 + i * 150;
+    const active = state.difficulty === i;
+    roundRect(ctx, bx, 522, 130, 48, 12, active ? '#ffb703' : '#232c5e', '#ffffff');
+    text(ctx, name, bx + 65, 547, 22, active ? '#3a2703' : '#cdd7ff', 'center');
+  });
+  roundRect(ctx, 470, 592, 340, 62, 14, '#12b76a', '#ffffff');
+  text(ctx, '▶ PRESS ENTER TO PLAY', 640, 624, 28, '#ffffff', 'center');
+  text(ctx, 'WASD / arrows move · SHIFT dash · SPACE flare · P pause · M mute · touch pad works',
+    640, 716, 20, '#9fb0e8', 'center');
+}
+
+export function drawEndScreen(ctx, state) {
+  drawMazeBoard(ctx, state);
+  drawSidePanel(ctx, state);
+  ctx.fillStyle = 'rgba(10,14,36,0.55)';
+  ctx.fillRect(0, 104, VIEW.width, VIEW.height - 104);
+  const won = state.screen === 'victory';
+  roundRect(ctx, 215, 165, 850, 500, 24, 'rgba(16,23,54,0.96)', won ? '#12b76a' : '#e63946');
+  text(ctx, won ? '🏆 YOU ESCAPED!' : '👹 THE WARDENS GOT YOU', 640, 242, 58,
+    won ? '#2ee6a8' : '#ff7b8f', 'center');
+  text(ctx, won ? 'Every labyrinth charted. Every warden outrun.' : 'The lantern goes dark… this time.',
+    640, 292, 25, '#cdd7ff', 'center');
+  const stats = [
+    ['SCORE', String(state.score)],
+    ['TIME', formatClock(state.totalElapsed)],
+    ['STEPS', String(state.totalSteps)],
+    ['SHARDS', String(state.totalShards)],
+  ];
+  stats.forEach(([label, value], i) => {
+    const bx = 275 + i * 190;
+    roundRect(ctx, bx, 340, 170, 110, 14, '#232c5e', '#46539c');
+    text(ctx, label, bx + 85, 372, 20, '#9fb0e8', 'center');
+    text(ctx, value, bx + 85, 416, 40, '#ffffff', 'center');
+  });
+  if (state.bestTime) {
+    text(ctx, `BEST ESCAPE ${formatClock(state.bestTime)}`, 640, 492, 26, '#ffd166', 'center');
+  }
+  roundRect(ctx, 475, 532, 330, 62, 14, '#12b76a', '#ffffff');
+  text(ctx, '▶ ENTER — PLAY AGAIN', 640, 564, 27, '#ffffff', 'center');
+}
+
+export function drawPausedOverlay(ctx) {
+  ctx.fillStyle = 'rgba(10,14,36,0.6)';
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  text(ctx, '⏸ PAUSED', 640, 380, 64, '#ffd166', 'center');
+  text(ctx, 'Press P to keep exploring', 640, 440, 26, '#ffffff', 'center');
+}

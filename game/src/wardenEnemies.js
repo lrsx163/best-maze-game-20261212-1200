@@ -1,22 +1,25 @@
-// Warden enemies: stone sentinels with three named alert states. PATROL walks
-// waypoints, HUNT follows a breadth-first shortest path to the player (the path
-// and its length stay on the warden so the board draws the red pursuit line and
-// the panel shows a danger meter), STUNNED freezes after a trap or lantern flare.
+// Wardens: stone sentinels with three alert states. PATROL walks waypoints,
+// HUNT follows a breadth-first shortest path to the player, STUNNED freezes
+// after a lantern flare. The hunt distance drives the danger warning.
 
 import { findPath } from './pathfinding.js';
 
-export function spawnWardens(spawns, random) {
+export const ALERT = { PATROL: 'PATROL', HUNT: 'HUNT', STUNNED: 'STUNNED' };
+
+export function spawnWardens(spawns, speedBonus) {
   return spawns.map((cell, i) => ({
     id: i,
     cell: { ...cell },
-    px: cell.x, py: cell.y,
-    path: [], pathStep: 0,
+    px: cell.x,
+    py: cell.y,
+    path: [],
+    pathStep: 0,
     alert: ALERT.PATROL,
     huntDistance: Infinity,
     stunTimer: 0,
-    repathTimer: random() * 0.4,
+    repathTimer: i * 0.15,
     waypoint: null,
-    speed: 2.05 + i * 0.12,
+    speed: 2.45 + i * 0.14 + speedBonus,
   }));
 }
 
@@ -26,37 +29,40 @@ export function updateWarden(warden, world, dt, random) {
     warden.alert = ALERT.STUNNED;
     return;
   }
-  const huntPath = findPath(world.grid, warden.cell, world.playerCell, world.blockedCells);
-  warden.huntDistance = huntPath ? huntPath.length - 1 : Infinity;
-  const canSense = warden.huntDistance <= world.wardenSenseRadius || world.alarmTimer > 0;
+  const huntPath = findPath(world.grid, warden.cell, world.playerCell, null);
+  warden.huntDistance = huntPath.length ? huntPath.length - 1 : Infinity;
+  const canSense = warden.huntDistance <= world.senseRadius || world.alarmTimer > 0;
   warden.repathTimer -= dt;
   if (canSense) {
     warden.alert = ALERT.HUNT;
-    if (warden.repathTimer <= 0 && huntPath) {
+    if (warden.repathTimer <= 0 && huntPath.length) {
       warden.path = huntPath;
       warden.pathStep = 1;
       warden.repathTimer = 0.45;
     }
   } else {
     warden.alert = ALERT.PATROL;
-    if (!warden.waypoint || (warden.cell.x === warden.waypoint.x && warden.cell.y === warden.waypoint.y)) {
-      const floors = world.patrolCells;
-      warden.waypoint = floors[Math.floor(random() * floors.length)];
-      const patrolPath = findPath(world.grid, warden.cell, warden.waypoint, world.blockedCells);
-      if (patrolPath) { warden.path = patrolPath; warden.pathStep = 1; }
+    const arrived = !warden.waypoint
+      || (warden.cell.x === warden.waypoint.x && warden.cell.y === warden.waypoint.y);
+    if (arrived) {
+      warden.waypoint = world.patrolCells[Math.floor(random() * world.patrolCells.length)];
+      const patrolPath = findPath(world.grid, warden.cell, warden.waypoint, null);
+      if (patrolPath.length) { warden.path = patrolPath; warden.pathStep = 1; }
     }
   }
-  moveWardenAlongPath(warden, dt, warden.alert === ALERT.HUNT ? warden.speed : warden.speed * 0.62);
+  moveWardenAlongPath(warden, dt, warden.alert === ALERT.HUNT ? warden.speed : warden.speed * 0.6);
 }
 
-export function moveWardenAlongPath(warden, dt, speedCellsPerSecond) {
+function moveWardenAlongPath(warden, dt, speedCellsPerSecond) {
   const target = warden.path[warden.pathStep];
   if (!target) return;
-  const dx = target.x - warden.px, dy = target.y - warden.py;
+  const dx = target.x - warden.px;
+  const dy = target.y - warden.py;
   const distance = Math.hypot(dx, dy);
   const step = speedCellsPerSecond * dt;
   if (distance <= step || distance === 0) {
-    warden.px = target.x; warden.py = target.y;
+    warden.px = target.x;
+    warden.py = target.y;
     warden.cell = { ...target };
     warden.pathStep++;
   } else {
@@ -72,16 +78,19 @@ export function loudestAlert(wardens) {
   return ALERT.PATROL;
 }
 
+export function nearestHuntDistance(wardens) {
+  const hunting = wardens.filter((w) => w.alert === ALERT.HUNT);
+  return hunting.length ? Math.min(...hunting.map((w) => w.huntDistance)) : Infinity;
+}
+
 export function stunWardensNear(wardens, centre, radiusCells, seconds) {
   let stunned = 0;
-  for (const w of wardens) {
-    if (Math.hypot(w.px - centre.x, w.py - centre.y) <= radiusCells) {
-      w.stunTimer = Math.max(w.stunTimer, seconds);
-      w.alert = ALERT.STUNNED;
+  for (const warden of wardens) {
+    if (Math.hypot(warden.px - centre.x, warden.py - centre.y) <= radiusCells) {
+      warden.stunTimer = Math.max(warden.stunTimer, seconds);
+      warden.alert = ALERT.STUNNED;
       stunned++;
     }
   }
   return stunned;
 }
-
-export const ALERT = { PATROL: 'PATROL', HUNT: 'HUNT', STUNNED: 'STUNNED' };

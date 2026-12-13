@@ -1,7 +1,7 @@
-// Lantern Labyrinth hands itself in: copy the static game and its screenshots to the
-// output directory and write the judge's dossier with the kit's vendored library.
-// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Lantern Labyrinth hands itself in: copy the static game and its screenshots
+// to the output directory and write the judge's dossier with the kit's
+// vendored library. Outside the grader, MAKEFUN_OUTPUT_DIR stands in for
+// /output:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

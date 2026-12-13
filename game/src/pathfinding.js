@@ -1,45 +1,36 @@
-// Breadth-first pathfinding: wardens hunt along true shortest paths through the labyrinth,
-// and the compass aid points along the player's own shortest route to the Bell Gate.
-
-import { CELL } from './mazeGeneration.js';
+// Breadth-first search on the maze grid: warden hunt paths and distances.
 
 export function findPath(grid, from, to, blocked) {
-  const rows = grid.length, cols = grid[0].length;
-  if (from.x === to.x && from.y === to.y) return [{ ...from }];
-  const prev = new Map();
-  const seen = new Set([from.x + ',' + from.y]);
-  const queue = [from];
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const key = (x, y) => y * cols + x;
+  const cameFrom = new Map([[key(from.x, from.y), null]]);
+  const queue = [{ x: from.x, y: from.y }];
   for (let head = 0; head < queue.length; head++) {
-    const c = queue[head];
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = c.x + dx, ny = c.y + dy, id = nx + ',' + ny;
-      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen.has(id)) continue;
-      if (grid[ny][nx] === CELL.WALL) continue;
-      if (blocked && blocked.has(id) && !(nx === to.x && ny === to.y)) continue;
-      seen.add(id);
-      prev.set(id, c);
-      if (nx === to.x && ny === to.y) {
-        const path = [{ x: nx, y: ny }];
-        let cursor = c;
-        while (cursor) { path.push({ ...cursor }); cursor = prev.get(cursor.x + ',' + cursor.y); }
-        return path.reverse();
+    const cell = queue[head];
+    if (cell.x === to.x && cell.y === to.y) {
+      const path = [];
+      let cursor = cell;
+      while (cursor) {
+        path.unshift(cursor);
+        cursor = cameFrom.get(key(cursor.x, cursor.y));
       }
+      return path;
+    }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cell.x + dx;
+      const ny = cell.y + dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      if (grid[ny][nx] === 1 || cameFrom.has(key(nx, ny))) continue;
+      if (blocked && blocked.has(key(nx, ny)) && !(nx === to.x && ny === to.y)) continue;
+      cameFrom.set(key(nx, ny), cell);
       queue.push({ x: nx, y: ny });
     }
   }
-  return null;
+  return [];
 }
 
 export function pathDistance(grid, from, to, blocked) {
   const path = findPath(grid, from, to, blocked);
-  return path ? path.length - 1 : Infinity;
-}
-
-export function compassBearing(grid, from, to, blocked) {
-  const path = findPath(grid, from, to, blocked);
-  if (!path || path.length < 2) return { arrow: '★', steps: 0 };
-  const next = path[1];
-  const dx = next.x - from.x, dy = next.y - from.y;
-  const arrow = dx > 0 ? '▶' : dx < 0 ? '◀' : dy > 0 ? '▼' : '▲';
-  return { arrow, steps: path.length - 1 };
+  return path.length ? path.length - 1 : Infinity;
 }
