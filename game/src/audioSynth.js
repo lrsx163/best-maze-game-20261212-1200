@@ -39,6 +39,8 @@ export function makeAudioSynth() {
     key: () => [660, 880, 1100].forEach((f, i) => tone(f, 0.18, 'triangle', 0.09, null, i * 0.09)),
     alarm: () => tone(520, 0.35, 'sawtooth', 0.05, 760),
     flare: () => tone(300, 0.4, 'sine', 0.1, 1400),
+    portal: () => tone(900, 0.45, 'sine', 0.08, 240),
+    bell: () => [1568, 2093, 1568].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, null, i * 0.22)),
     hurt: () => tone(220, 0.4, 'sawtooth', 0.09, 90),
     locked: () => tone(160, 0.18, 'square', 0.05),
     open: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, 'triangle', 0.09, null, i * 0.11)),

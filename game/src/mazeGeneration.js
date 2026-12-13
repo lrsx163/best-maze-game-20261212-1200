@@ -1,16 +1,42 @@
-// Procedural labyrinths: a recursive backtracker carves the maze, braiding
-// opens extra loops so chases have escape routes, then keys, shards and
-// warden spawns are placed far from the start. Solvable by construction.
+// Five lantern-lit labyrinths, each with its own mood. A recursive
+// backtracker carves the maze, braiding opens loops so chases have escape
+// routes, then Sun Keys, moon portals, decoy bells, shards and warden
+// posts are scattered far from the start. Solvable by construction: the
+// exit is the farthest floor cell and every pickup sits on open floor.
 
 import { makeSeededRandom, pickSpreadOut } from './seededRandom.js';
 
-export const LEVEL_PLAN = [
-  { name: 'Ember Entry', cols: 21, rows: 15, keys: 2, wardens: 1, shards: 10, seconds: 150 },
-  { name: 'Sunken Gallery', cols: 25, rows: 17, keys: 3, wardens: 2, shards: 13, seconds: 180 },
-  { name: 'Warden Vaults', cols: 27, rows: 19, keys: 3, wardens: 3, shards: 15, seconds: 210 },
-  { name: 'The Drowned Deep', cols: 29, rows: 19, keys: 3, wardens: 3, shards: 18, seconds: 240 },
-  { name: 'Bell of the Labyrinth', cols: 31, rows: 21, keys: 4, wardens: 4, shards: 22, seconds: 270 },
-];
+export function levelPlan() {
+  return [
+    {
+      name: 'Ember Entry', cols: 21, rows: 15, keys: 2, wardens: 1, shards: 10,
+      seconds: 150, portals: 0, bells: 1,
+      theme: { wall: '#33305e', wallTop: '#554e8f', lit: '#ffe3a1', charted: '#e8c078', fog: '#6d76a8', accent: '#ffb703' },
+    },
+    {
+      name: 'Sunken Gallery', cols: 25, rows: 17, keys: 3, wardens: 2, shards: 13,
+      seconds: 185, portals: 1, bells: 1,
+      theme: { wall: '#1f3a52', wallTop: '#38617f', lit: '#ffe9b0', charted: '#dfc084', fog: '#5f7d99', accent: '#37d0c4' },
+    },
+    {
+      name: 'Warden Vaults', cols: 27, rows: 19, keys: 3, wardens: 3, shards: 15,
+      seconds: 215, portals: 1, bells: 2,
+      theme: { wall: '#3a2758', wallTop: '#5d4390', lit: '#ffe3a1', charted: '#e2bc7d', fog: '#7a6da8', accent: '#c792ff' },
+    },
+    {
+      name: 'The Drowned Deep', cols: 29, rows: 19, keys: 3, wardens: 3, shards: 18,
+      seconds: 245, portals: 2, bells: 2,
+      theme: { wall: '#173c40', wallTop: '#2b6468', lit: '#ffedb3', charted: '#dcc084', fog: '#55858a', accent: '#4fe3c1' },
+    },
+    {
+      name: 'Bell of the Labyrinth', cols: 31, rows: 21, keys: 4, wardens: 4, shards: 22,
+      seconds: 275, portals: 2, bells: 2,
+      theme: { wall: '#46263f', wallTop: '#74456a', lit: '#ffe9b0', charted: '#e8c078', fog: '#8a6d92', accent: '#ff9e7a' },
+    },
+  ];
+}
+
+export const LEVEL_PLAN = levelPlan();
 
 function carveLabyrinth(random, cols, rows) {
   const grid = Array.from({ length: rows }, () => new Array(cols).fill(1));
@@ -70,6 +96,18 @@ export function distanceField(grid, start) {
   return dist;
 }
 
+// A moon portal is a linked pair of floor cells far apart: step into one
+// ring and you slip out of its twin. Wardens cannot follow through.
+function placePortalPairs(take, floors, pairCount) {
+  const portals = [];
+  for (let pair = 0; pair < pairCount; pair++) {
+    const ends = take(floors, 2, 14);
+    if (ends.length < 2) break;
+    portals.push({ a: ends[0], b: ends[1], hue: pair });
+  }
+  return portals;
+}
+
 export function generateLevel(levelIndex, seed) {
   const plan = LEVEL_PLAN[Math.min(levelIndex, LEVEL_PLAN.length - 1)];
   const random = makeSeededRandom(seed * 7919 + levelIndex * 104729 + 13);
@@ -91,6 +129,8 @@ export function generateLevel(levelIndex, seed) {
     return picked;
   };
   const keyCells = take(farthest.slice(0, Math.max(28, farthest.length >> 2)), plan.keys, 7);
+  const portals = placePortalPairs(take, floors.filter((c) => dist[c.y][c.x] > 8), plan.portals);
+  const bellCells = take(floors, plan.bells, 9);
   const wardenSpawns = take(floors.filter((c) => dist[c.y][c.x] > 12), plan.wardens, 8);
   const shardCells = take(floors, plan.shards, 3);
   return {
@@ -101,6 +141,8 @@ export function generateLevel(levelIndex, seed) {
     start,
     exit,
     keys: keyCells.map((c) => ({ ...c, taken: false })),
+    portals,
+    bells: bellCells.map((c) => ({ ...c, taken: false })),
     shards: shardCells.map((c) => ({ ...c, taken: false })),
     wardenSpawns,
     patrolCells: floors,

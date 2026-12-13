@@ -1,6 +1,8 @@
-// Lantern Labyrinth — bootstrap and game loop. Carry a lantern through five
-// procedural mazes: gather every Sun Key to unlock the exit, outrun wardens
-// that hunt along shortest paths, and fill the map before the clock dies.
+// Lantern Labyrinth — bootstrap and game loop. Carry a lantern through
+// five themed mazes: gather every Sun Key to open the gate, slip through
+// moon portals, ring decoy bells to draw the wardens off, and chart the
+// map before the clock dies. Patrollers, hunters and a gatekeeper each
+// hunt in their own way; a wrong turn costs time, oil or a life.
 
 import { generateLevel, LEVEL_PLAN, floorCells } from './mazeGeneration.js';
 import { findPath, pathDistance } from './pathfinding.js';
@@ -39,6 +41,10 @@ const state = {
   player: { px: 1, py: 1, invuln: 0 },
   wardens: [],
   keysHeld: 0,
+  bellsHeld: 0,
+  decoy: null,
+  decoyTimer: 0,
+  portalCooldown: 0,
   score: 0,
   lives: 3,
   timeLeft: 0,
@@ -72,6 +78,15 @@ function playerCell() {
   return { x: Math.round(state.player.px), y: Math.round(state.player.py) };
 }
 
+// The gatekeeper's post: the open floor cell nearest the exit gate.
+function gatekeeperPost(level) {
+  const near = floorCells(level.grid)
+    .filter((c) => !(c.x === level.exit.x && c.y === level.exit.y))
+    .sort((a, b) => pathDistance(level.grid, a, level.exit, null)
+      - pathDistance(level.grid, b, level.exit, null));
+  return near[0] || level.exit;
+}
+
 function startLevel(levelIndex, keepScore) {
   state.levelIndex = levelIndex;
   state.level = generateLevel(levelIndex, state.seed);
@@ -80,8 +95,16 @@ function startLevel(levelIndex, keepScore) {
   state.player.py = state.level.start.y;
   state.player.invuln = 1;
   const diff = DIFFICULTY[state.difficulty];
-  state.wardens = spawnWardens(state.level.wardenSpawns, diff.wardenSpeedBonus + levelIndex * 0.08);
+  state.wardens = spawnWardens(
+    state.level.wardenSpawns,
+    diff.wardenSpeedBonus + levelIndex * 0.08,
+    gatekeeperPost(state.level),
+  );
   state.keysHeld = 0;
+  state.bellsHeld = 0;
+  state.decoy = null;
+  state.decoyTimer = 0;
+  state.portalCooldown = 0;
   state.timeLeft = state.level.plan.seconds + diff.timeBonus;
   state.elapsed = 0;
   state.steps = 0;
@@ -104,7 +127,7 @@ function beginRun() {
   startLevel(0, false);
   state.screen = 'playing';
   audio.unlock();
-  announce(`Level 1: find ${state.level.keys.length} Sun Keys!`);
+  announce(`Level 1: find ${state.level.keys.length} Sun Keys`);
 }
 
 function isWallAt(cellX, cellY) {
@@ -155,6 +178,43 @@ function updatePlayer(dt) {
   revealAroundLantern(state.explored, state.level.grid, after, lanternSightRadius(state.oil));
 }
 
+// Moon portals: standing in a ring slips you out of its twin ring. A short
+// cooldown stops you bouncing straight back; wardens cannot follow.
+function checkMoonPortals() {
+  if (state.portalCooldown > 0) return;
+  const cell = playerCell();
+  for (const portal of state.level.portals) {
+    const twin = (cell.x === portal.a.x && cell.y === portal.a.y) ? portal.b
+      : (cell.x === portal.b.x && cell.y === portal.b.y) ? portal.a : null;
+    if (!twin) continue;
+    state.player.px = twin.x;
+    state.player.py = twin.y;
+    state.portalCooldown = 1.6;
+    state.score += 25;
+    audio.portal();
+    revealAroundLantern(state.explored, state.level.grid, twin, lanternSightRadius(state.oil));
+    announce('Through the moon portal — the wardens lose your scent');
+    for (const warden of state.wardens) {
+      if (warden.alert === ALERT.HUNT) { warden.alert = ALERT.PATROL; warden.path = []; }
+    }
+    return;
+  }
+}
+
+// Decoy bell: drop it where you stand and every warden converges on the
+// ringing for six seconds while you slip the other way.
+function ringDecoyBell() {
+  if (state.bellsHeld <= 0 || state.decoy) {
+    if (state.bellsHeld <= 0) announce('No decoy bells — find one in the maze');
+    return;
+  }
+  state.bellsHeld--;
+  state.decoy = playerCell();
+  state.decoyTimer = 6;
+  audio.bell();
+  announce('The decoy bell rings — wardens converge on it');
+}
+
 function collectPickups() {
   const cell = playerCell();
   for (const shard of state.level.shards) {
@@ -170,6 +230,15 @@ function collectPickups() {
       audio.shard();
     }
   }
+  for (const bell of state.level.bells) {
+    if (!bell.taken && bell.x === cell.x && bell.y === cell.y) {
+      bell.taken = true;
+      state.bellsHeld++;
+      state.score += 150;
+      audio.bell();
+      announce('Decoy bell pocketed — press E to ring it');
+    }
+  }
   for (const key of state.level.keys) {
     if (!key.taken && key.x === cell.x && key.y === cell.y) {
       key.taken = true;
@@ -180,9 +249,9 @@ function collectPickups() {
       audio.alarm();
       if (state.keysHeld >= state.level.keys.length) {
         audio.open();
-        announce('🔔 EXIT OPEN — run to the gate!');
+        announce('The gate is open — run for it');
       } else {
-        announce(`🔑 Sun Key ${state.keysHeld}/${state.level.keys.length} — wardens heard that!`);
+        announce(`Sun Key ${state.keysHeld} of ${state.level.keys.length} — the wardens heard that`);
       }
     }
   }
@@ -191,7 +260,7 @@ function collectPickups() {
     if (state.keysHeld >= state.level.keys.length) completeLevel();
     else if (state.messageTimer <= 0) {
       audio.locked();
-      announce(`🔒 Locked — find ${state.level.keys.length - state.keysHeld} more Sun Keys!`);
+      announce(`Locked — ${state.level.keys.length - state.keysHeld} more Sun Keys`);
     }
   }
 }
@@ -204,11 +273,12 @@ function loseLife(reason) {
     audio.lose();
     return;
   }
-  announce(`${reason} ${state.lives} ${state.lives === 1 ? 'life' : 'lives'} left!`);
+  announce(`${reason} ${state.lives} ${state.lives === 1 ? 'life' : 'lives'} left`);
   state.player.px = state.level.start.x;
   state.player.py = state.level.start.y;
   state.player.invuln = 2.5;
   state.alarmTimer = 0;
+  state.decoy = null;
   for (const warden of state.wardens) {
     warden.alert = ALERT.PATROL;
     warden.path = [];
@@ -220,7 +290,7 @@ function checkWardenCatch() {
   if (state.player.invuln > 0) return;
   for (const warden of state.wardens) {
     if (Math.hypot(warden.px - state.player.px, warden.py - state.player.py) < 0.55) {
-      loseLife('👹 A warden caught you!');
+      loseLife('A warden caught you.');
       return;
     }
   }
@@ -240,7 +310,7 @@ function completeLevel() {
   }
   audio.open();
   startLevel(state.levelIndex + 1, true);
-  announce(`Level ${state.levelIndex + 1}: ${state.level.plan.name} — ${state.level.keys.length} Sun Keys!`);
+  announce(`Level ${state.levelIndex + 1}: ${state.level.plan.name}`);
 }
 
 function lanternFlare() {
@@ -249,7 +319,7 @@ function lanternFlare() {
   state.oil -= 18;
   const stunned = stunWardensNear(state.wardens, state.player, 4.5, 3.5);
   audio.flare();
-  announce(stunned ? `✨ Flare stunned ${stunned} warden${stunned > 1 ? 's' : ''}!` : '✨ Lantern flare!');
+  announce(stunned ? `Flare stunned ${stunned} warden${stunned > 1 ? 's' : ''}` : 'Lantern flare');
 }
 
 function updateGame(dt) {
@@ -259,19 +329,25 @@ function updateGame(dt) {
   state.oil = Math.max(0, state.oil - DIFFICULTY[state.difficulty].oilDrain * dt);
   state.alarmTimer = Math.max(0, state.alarmTimer - dt);
   state.flareCooldown = Math.max(0, state.flareCooldown - dt);
+  state.portalCooldown = Math.max(0, state.portalCooldown - dt);
   state.player.invuln = Math.max(0, state.player.invuln - dt);
   state.messageTimer = Math.max(0, state.messageTimer - dt);
+  if (state.decoy) {
+    state.decoyTimer -= dt;
+    if (state.decoyTimer <= 0) state.decoy = null;
+  }
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
     if (state.comboTimer <= 0) state.combo = 1;
   }
   if (state.timeLeft <= 0) {
     state.timeLeft = 0;
-    loseLife('⏱ Time up!');
+    loseLife('Time up.');
     if (state.screen === 'playing') state.timeLeft = 45;
     return;
   }
   updatePlayer(dt);
+  checkMoonPortals();
   collectPickups();
   if (state.screen !== 'playing') return;
   const world = {
@@ -280,6 +356,7 @@ function updateGame(dt) {
     senseRadius: DIFFICULTY[state.difficulty].senseRadius,
     alarmTimer: state.alarmTimer,
     patrolCells: state.level.patrolCells,
+    decoy: state.decoy,
   };
   for (const warden of state.wardens) updateWarden(warden, world, dt, state.random);
   checkWardenCatch();
@@ -294,7 +371,7 @@ window.addEventListener('keydown', (event) => {
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(key)) event.preventDefault();
   audio.unlock();
   if (key === 'enter') { advanceFromEndScreen(); return; }
-  if (key === 'm') { announce(audio.toggleMute() ? '🔇 Sound off' : '🔊 Sound on'); return; }
+  if (key === 'm') { announce(audio.toggleMute() ? 'Sound off' : 'Sound on'); return; }
   if (key === 'p' && (state.screen === 'playing' || state.screen === 'paused')) {
     state.screen = state.screen === 'paused' ? 'playing' : 'paused';
     return;
@@ -304,6 +381,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (key === ' ' && state.screen === 'playing') { lanternFlare(); return; }
+  if (key === 'e' && state.screen === 'playing') { ringDecoyBell(); return; }
   heldKeys.add(key === 'shift' ? 'shift' : key);
 });
 
@@ -325,8 +403,8 @@ canvas.addEventListener('pointerdown', (event) => {
   const point = pointerToView(event);
   if (state.screen !== 'playing') { advanceFromEndScreen(); return; }
   const pad = [
-    { x: 0, y: -1, cx: 112, cy: 640 }, { x: -1, y: 0, cx: 52, cy: 700 },
-    { x: 0, y: 1, cx: 112, cy: 700 }, { x: 1, y: 0, cx: 172, cy: 700 },
+    { x: 0, y: -1, cx: 112, cy: 556 }, { x: -1, y: 0, cx: 52, cy: 616 },
+    { x: 0, y: 1, cx: 112, cy: 616 }, { x: 1, y: 0, cx: 172, cy: 616 },
   ];
   const hit = pad.find((b) => Math.hypot(point.x - b.cx, point.y - b.cy) < 42);
   if (hit) state.touchDirection = { x: hit.x, y: hit.y };
@@ -368,8 +446,8 @@ function gameLoop(timestamp) {
   requestAnimationFrame(gameLoop);
 }
 
-// Screenshot presets: deterministic staged moments of the real game, so the
-// cover and stills always show the same readable action.
+// Screenshot presets: deterministic staged moments of the real game, so
+// the cover and stills always show the same readable action.
 function chartAlongSolution(fraction) {
   const path = findPath(state.level.grid, state.level.start, state.level.exit, null);
   const upto = Math.max(1, Math.floor(path.length * fraction));
@@ -394,6 +472,7 @@ function placeWardensNearPlayer(distances) {
     }))
     .filter((c) => Number.isFinite(c.d));
   state.wardens.forEach((warden, i) => {
+    if (warden.kind === 'gatekeeper') return; // holds its exit post
     const want = distances[i] ?? 9;
     const spot = floors
       .filter((c) => c.d >= want && c.d <= want + 5)
@@ -412,15 +491,17 @@ function placeWardensNearPlayer(distances) {
 
 function stageShotPreset(name) {
   if (name === 'title') {
-    startLevel(1, false);
+    startLevel(2, false);
     chartAlongSolution(0.55);
-    placeWardensNearPlayer([5, 10]);
+    placeWardensNearPlayer([6, 11]);
     state.screen = 'title';
     return;
   }
   if (name === 'victory') {
     startLevel(4, false);
     chartAlongSolution(0.8);
+    state.keysHeld = state.level.keys.length;
+    state.level.keys.forEach((k) => { k.taken = true; });
     state.score = 18450;
     state.totalElapsed = 612;
     state.totalSteps = 1184;
@@ -430,32 +511,44 @@ function stageShotPreset(name) {
     return;
   }
   if (name === 'chase') {
-    startLevel(2, false);
+    // Level 4, teal deep: decoy bell ringing, wardens drawn off.
+    startLevel(3, false);
     chartAlongSolution(0.45);
     state.keysHeld = 2;
     state.level.keys[0].taken = true;
     state.level.keys[1].taken = true;
+    state.bellsHeld = 1;
     state.score = 3950;
     state.timeLeft = 47;
     state.elapsed = 163;
     state.shardsGot = 9;
     state.combo = 4;
-    placeWardensNearPlayer([3, 6, 11]);
+    placeWardensNearPlayer([4, 7]);
+    const cell = playerCell();
+    const bellSpot = floorCells(state.level.grid)
+      .filter((c) => pathDistance(state.level.grid, c, cell, null) === 3)
+      .sort((a, b) => Math.hypot(a.x - cell.x, a.y - cell.y)
+        - Math.hypot(b.x - cell.x, b.y - cell.y))[0] || cell;
+    state.decoy = { x: bellSpot.x, y: bellSpot.y };
+    state.decoyTimer = 5;
+    state.wardens.forEach((w) => { if (w.alert === ALERT.HUNT) w.alert = ALERT.LURED; });
     state.screen = 'playing';
     return;
   }
-  // cover: level 2 mid-hunt, one key held, map two-thirds filled
-  startLevel(1, false);
-  chartAlongSolution(0.62);
+  // Cover: level 3 vaults mid-hunt, one key held, map filling, portal in
+  // view and the gatekeeper holding the exit.
+  startLevel(2, false);
+  chartAlongSolution(0.6);
   state.keysHeld = 1;
   state.level.keys[0].taken = true;
+  state.bellsHeld = 1;
   state.score = 2450;
   state.timeLeft = 106;
   state.elapsed = 74;
   state.shardsGot = 6;
   state.combo = 4;
-  state.oil = 72;
-  placeWardensNearPlayer([4, 9]);
+  state.oil = 78;
+  placeWardensNearPlayer([5, 10]);
   state.screen = 'playing';
 }
 
@@ -469,6 +562,9 @@ function runSelfTest() {
       check(`level ${levelIndex + 1} seed ${seed} solvable`, path.length > 1);
       check(`level ${levelIndex + 1} seed ${seed} keys reachable`,
         level.keys.every((k) => findPath(level.grid, level.start, k, null).length > 1));
+      check(`level ${levelIndex + 1} seed ${seed} portals and bells on floor`,
+        level.portals.every((p) => level.grid[p.a.y][p.a.x] === 0 && level.grid[p.b.y][p.b.x] === 0)
+        && level.bells.every((b) => findPath(level.grid, level.start, b, null).length > 1));
     }
   }
   startLevel(0, false);
@@ -481,12 +577,40 @@ function runSelfTest() {
   state.keysHeld = state.level.keys.length;
   collectPickups();
   check('all keys open exit to next level', state.levelIndex === 1);
+  // Moon portal carries the player to its twin.
+  const portal = state.level.portals[0];
+  state.player.px = portal.a.x;
+  state.player.py = portal.a.y;
+  state.portalCooldown = 0;
+  checkMoonPortals();
+  check('moon portal slips player to twin ring',
+    state.player.px === portal.b.x && state.player.py === portal.b.y);
+  // Decoy bell lures wardens toward it.
+  state.bellsHeld = 1;
+  ringDecoyBell();
+  check('decoy bell rings where dropped', Boolean(state.decoy) && state.bellsHeld === 0);
+  const lured = state.wardens[0];
+  lured.cell = { ...state.level.start };
+  lured.px = state.level.start.x;
+  lured.py = state.level.start.y;
+  updateWarden(lured, {
+    grid: state.level.grid, playerCell: playerCell(), senseRadius: 8,
+    alarmTimer: 0, patrolCells: state.level.patrolCells, decoy: state.decoy,
+  }, 0.1, state.random);
+  check('warden is lured by decoy bell', lured.alert === ALERT.LURED && lured.path.length > 1);
+  state.decoy = null;
   const warden = state.wardens[0];
-  warden.px = state.player.px + 3;
-  warden.py = state.player.py;
   warden.cell = playerCell();
   check('warden path reaches player',
     findPath(state.level.grid, warden.cell, playerCell(), null).length >= 1);
+  const kinds = new Set();
+  startLevel(4, false);
+  state.wardens.forEach((w) => kinds.add(w.kind));
+  check('final level fields patroller, hunter and gatekeeper',
+    kinds.has('patroller') && kinds.has('hunter') && kinds.has('gatekeeper'));
+  const keeper = state.wardens.find((w) => w.kind === 'gatekeeper');
+  check('gatekeeper posts by the exit',
+    pathDistance(state.level.grid, keeper.post, state.level.exit, null) <= 2);
   const before = exploredPercent(state.explored, state.level.grid);
   revealAroundLantern(state.explored, state.level.grid, state.level.exit, 6);
   check('map fills as lantern explores',
@@ -502,9 +626,9 @@ function runSelfTest() {
   return window.__selftest;
 }
 
-startLevel(1, false);
+startLevel(2, false);
 chartAlongSolution(0.55);
-placeWardensNearPlayer([5, 10]);
+placeWardensNearPlayer([6, 11]);
 state.screen = 'title';
 const shot = params.get('shot');
 if (shot) stageShotPreset(shot);
